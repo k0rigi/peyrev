@@ -44,6 +44,12 @@ for vt in "${VTLER[@]}"; do
     SELECT *, row_number() OVER (PARTITION BY yon, durum_turu ORDER BY son DESC) AS s FROM kargolar) x WHERE s <= 2"
   if [ "$(psql_oku -d "$vt" -At -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'kargolar'
       AND column_name = 'karsi_anahtar'")" = 1 ]; then
+    if [ "$(psql_oku -d "$vt" -At -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'kargolar'
+        AND column_name = 'depo'")" = 1 ]; then
+      echo "== depolar (bizim taraftaki adın ekinden) ve kargo şubeleri"
+      psql_oku -d "$vt" -c "SELECT yon, depo, count(*), string_agg(DISTINCT sube, ', ') AS kargo_subeleri FROM kargolar
+        GROUP BY 1, 2 ORDER BY 1, 3 DESC"
+    fi
     echo "== pano sütunları"
     psql_oku -d "$vt" -c "SELECT yon, count(*) AS satir, count(adet) AS adet, count(desi) AS desi, count(tutar) AS tutar,
       count(teslim_gunu) AS teslim_gunu, count(sube) AS sube, count(karsi_sube) AS karsi_sube,
