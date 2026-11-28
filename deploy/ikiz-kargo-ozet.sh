@@ -103,14 +103,42 @@ for vt in "${VTLER[@]}"; do
     psql_oku -d "$vt" -c "SELECT iade_sonrasi, count(*) FROM iade_satirlari GROUP BY 1 ORDER BY 2 DESC LIMIT 15"
     psql_oku -d "$vt" -c "SELECT sube, count(*) FROM iade_formlari GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
     psql_oku -d "$vt" -c "SELECT * FROM subeler ORDER BY 1 LIMIT 40"
-    echo "== kodlar Studio'nun gönderdiği olaylarda geçiyor mu (önek başına en çok 4 örnek kod, son 60 gün)"
-    psql_oku -d "$vt" -c "WITH o AS (SELECT DISTINCT ON (onek, s) entegrasyon_kodu AS kod, onek FROM (
-        SELECT entegrasyon_kodu, substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') AS onek,
-          row_number() OVER (PARTITION BY substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') ORDER BY son DESC) AS s
-        FROM kargolar WHERE entegrasyon_kodu IS NOT NULL) x WHERE s <= 4)
-      SELECT o.onek, l.tur, count(*) FROM o JOIN olaylar l ON l.zaman > now() - interval '60 days'
-        AND strpos(l.veri::text, o.kod) > 0 GROUP BY 1, 2 ORDER BY 1, 3 DESC"
-    psql_oku -d "$vt" -c "SELECT tur, count(*), max(zaman) FROM olaylar WHERE zaman > now() - interval '60 days' GROUP BY 1 ORDER BY 2 DESC"
+    echo "== gelen gönderenler: gevşek eşleşme (adın ilk iki kelimesi) iade müşterisi / tedarikçi / giden alıcısı"
+    psql_oku -d "$vt" -c "WITH ilk AS (SELECT 1),
+      m AS (SELECT DISTINCT array_to_string((regexp_split_to_array(btrim($(n musteri_adi)), ' '))[1:2], ' ') AS a FROM iade_formlari),
+      t AS (SELECT DISTINCT array_to_string((regexp_split_to_array(btrim($(n tedarikci_adi)), ' '))[1:2], ' ') AS a FROM iade_satirlari),
+      g AS (SELECT DISTINCT array_to_string((regexp_split_to_array(karsi_anahtar, ' '))[1:2], ' ') AS a FROM kargolar WHERE yon = 'giden'),
+      k AS (SELECT array_to_string((regexp_split_to_array(karsi_anahtar, ' '))[1:2], ' ') AS a, karsi_anahtar FROM kargolar WHERE yon = 'gelen')
+      SELECT count(*) AS gelen, count(*) FILTER (WHERE k.a IN (SELECT a FROM m)) AS iade_musterisi,
+        count(*) FILTER (WHERE k.a IN (SELECT a FROM t)) AS tedarikci, count(*) FILTER (WHERE k.a IN (SELECT a FROM g)) AS giden_alicisi,
+        count(*) FILTER (WHERE k.karsi_anahtar LIKE '%BASBUG%') AS kendimiz FROM k"
+    echo "== gelen: en sık gönderenler ve hangi listede bulundukları"
+    psql_oku -d "$vt" -c "WITH m AS (SELECT DISTINCT btrim($(n musteri_adi)) AS a FROM iade_formlari),
+        t AS (SELECT DISTINCT btrim($(n tedarikci_adi)) AS a FROM iade_satirlari),
+        k AS (SELECT karsi_taraf, karsi_anahtar, veri->>'odeme_tipi' AS odeme, count(*) AS gonderi,
+          array_to_string((regexp_split_to_array(karsi_anahtar, ' '))[1:2], ' ') AS bas FROM kargolar WHERE yon = 'gelen'
+          GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 25)
+      SELECT k.karsi_taraf, k.gonderi, k.odeme, EXISTS (SELECT 1 FROM m WHERE m.a LIKE k.bas || '%') AS musteri,
+        EXISTS (SELECT 1 FROM t WHERE t.a LIKE k.bas || '%') AS tedarikci FROM k ORDER BY 2 DESC"
+    echo "== gelen: gönderen şube ve şehir (müşteri iadesi mi, tedarikçi mi)"
+    psql_oku -d "$vt" -c "SELECT veri->>'sehir' AS sehir, count(*) FROM kargolar WHERE yon = 'gelen' GROUP BY 1 ORDER BY 2 DESC"
+    psql_oku -d "$vt" -c "SELECT desi, count(*) FROM kargolar WHERE yon = 'gelen' GROUP BY 1 ORDER BY 2 DESC LIMIT 12"
+    echo "== giden: kodlu / kısa kodlu / kodsuz gönderilerin farkı"
+    psql_oku -d "$vt" -c "SELECT CASE WHEN entegrasyon_kodu IS NULL THEN 'kodsuz' WHEN entegrasyon_kodu ~ '^[A-Z]{2}A0[0-9]{9}$' THEN 'şube kodu (XXA0…)'
+        WHEN entegrasyon_kodu LIKE '01IF%' THEN '01IF' WHEN length(entegrasyon_kodu) <= 5 THEN 'kısa sayı' ELSE 'diğer: ' || left(entegrasyon_kodu, 4) END AS tur,
+        count(*), round(avg(desi), 1) AS ort_desi, round(avg(tutar), 2) AS ort_tutar, count(DISTINCT karsi_anahtar) AS alici,
+        count(*) FILTER (WHERE odeyen = 'alici') AS alici_oder, count(*) FILTER (WHERE veri->>'tip' <> 'Normal') AS normal_disi,
+        count(*) FILTER (WHERE karsi_anahtar LIKE '%BASBUG%') AS kendimize,
+        round(avg(adet), 2) AS ort_adet FROM kargolar WHERE yon = 'giden' GROUP BY 1 ORDER BY 2 DESC"
+    psql_oku -d "$vt" -c "SELECT CASE WHEN entegrasyon_kodu IS NULL THEN 'kodsuz' ELSE 'kısa: ' || entegrasyon_kodu END AS kod, sube,
+        left(karsi_taraf, 40) AS alici, desi, tutar, veri->>'cikis' AS cikis FROM kargolar
+      WHERE yon = 'giden' AND (entegrasyon_kodu IS NULL OR length(entegrasyon_kodu) <= 5 OR entegrasyon_kodu ~ '^(01D|AS)')
+      ORDER BY 1, 2 LIMIT 45"
+    echo "== giden alıcıları: son 30 günde iade formu açılmış müşteri mi (kodlu ve kodsuz ayrı)"
+    psql_oku -d "$vt" -c "WITH f AS (SELECT DISTINCT btrim($(n musteri_adi)) AS a FROM iade_formlari WHERE olusturma > now() - interval '30 days')
+      SELECT entegrasyon_kodu IS NULL OR length(entegrasyon_kodu) <= 5 AS kodsuz_ya_da_kisa, count(*),
+        count(*) FILTER (WHERE karsi_anahtar IN (SELECT a FROM f)) AS son30_iadesi_var FROM kargolar WHERE yon = 'giden' GROUP BY 1"
+    psql_oku -d "$vt" -c "SELECT tur, count(*), max(zaman) FROM olaylar WHERE zaman > now() - interval '3 days' GROUP BY 1 ORDER BY 2 DESC"
     psql_oku -d "$vt" -c "SELECT tablo, belge_tipi, count(*), sum(belge) AS belge FROM is_sayaclari WHERE gun > now() - interval '30 days'
       GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 25"
   fi
