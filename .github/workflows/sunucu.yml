@@ -23,6 +23,7 @@ on:
           - destek-eposta
           - alan-tani
           - ikiz-okuma
+          - ikiz-kargo-ozet
 
 permissions:
   contents: read
@@ -62,6 +63,7 @@ jobs:
             destek-eposta) betik=deploy/destek-eposta.sh; ortam='{}' ;;
             alan-tani) betik=deploy/alan-tani.sh; ortam='{}' ;;
             ikiz-okuma) betik=deploy/ikiz-okuma.sh; ortam='{}' ;;
+            ikiz-kargo-ozet) betik=deploy/ikiz-kargo-ozet.sh; ortam='{}' ;;
             *) echo "Bilinmeyen iş"; exit 1 ;;
           esac
           { echo "betik=$betik"; echo "ortam=$ortam"; } >> "$GITHUB_OUTPUT"
