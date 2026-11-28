@@ -59,6 +59,61 @@ for vt in "${VTLER[@]}"; do
     psql_oku -d "$vt" -c "SELECT yon, left(entegrasyon_kodu, 4) AS kod_oneki, count(*) FROM kargolar
       WHERE entegrasyon_kodu IS NOT NULL GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 15"
   fi
+  if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.iade_formlari') IS NOT NULL")" = t ]; then
+    # Gönderinin türü (satış, iadenin geri gönderimi, müşteri iadesi, depolar arası) neye bakılarak ayrılabilir?
+    # n(x): adı sadeleştirir (Türkçe harf, noktalama); firmanın kendi adı "BASBUG" geçen addır.
+    N="regexp_replace(translate(upper(translate(coalesce(%s, ''), 'çğıöşüÇĞİÖŞÜ', 'cgiosuCGIOSU')), 'İ', 'I'), '[^A-Z0-9]+', ' ', 'g')"
+    n() { printf "$N" "$1"; }
+    echo "== tür incelemesi: sipariş kodunun öneki × çıkış şubesi (giden)"
+    psql_oku -d "$vt" -c "SELECT substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') AS onek, sube, count(*),
+      min(entegrasyon_kodu) AS ornek_kucuk, max(entegrasyon_kodu) AS ornek_buyuk FROM kargolar WHERE yon = 'giden'
+      GROUP BY 1, 2 ORDER BY 1, 3 DESC"
+    psql_oku -d "$vt" -c "SELECT entegrasyon_kodu IS NULL AS kodsuz, sube, count(*) FROM kargolar WHERE yon = 'giden'
+      GROUP BY 1, 2 ORDER BY 1, 3 DESC"
+    psql_oku -d "$vt" -c "SELECT yon, length(entegrasyon_kodu) AS uzunluk, substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') AS onek,
+      count(*) FROM kargolar WHERE entegrasyon_kodu IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC LIMIT 30"
+    echo "== gönderen (giden): firmanın kendisi mi"
+    psql_oku -d "$vt" -c "SELECT veri->>'gonderici' AS gonderici, sube, count(*) FROM kargolar WHERE yon = 'giden'
+      GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 30"
+    echo "== depolar arası adayı: giden ama alıcı firmanın kendisi / gelen ama gönderen firmanın kendisi"
+    psql_oku -d "$vt" -c "SELECT yon, karsi_taraf, sube, karsi_sube, count(*), min(cikis_gunu), max(cikis_gunu) FROM kargolar
+      WHERE $(n karsi_taraf) LIKE '%BASBUG%' GROUP BY 1, 2, 3, 4 ORDER BY 1, 5 DESC LIMIT 40"
+    echo "== gelen: hangi depomuza geliyor (alıcı adı ve varış şubesi)"
+    psql_oku -d "$vt" -c "SELECT veri->>'alici' AS alici, sube, count(*) FROM kargolar WHERE yon = 'gelen'
+      GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20"
+    echo "== gelen gönderenler iade formlarında müşteri olarak var mı (ad eşleşmesi)"
+    psql_oku -d "$vt" -c "WITH f AS (SELECT DISTINCT btrim($(n musteri_adi)) AS ad FROM iade_formlari WHERE musteri_adi IS NOT NULL),
+      k AS (SELECT yon, btrim($(n karsi_taraf)) AS ad FROM kargolar WHERE karsi_taraf IS NOT NULL)
+      SELECT k.yon, count(*) AS gonderi, count(*) FILTER (WHERE f.ad IS NOT NULL) AS iade_musterisi,
+        count(*) FILTER (WHERE k.ad LIKE '%BASBUG%') AS kendimiz FROM k LEFT JOIN f ON f.ad = k.ad GROUP BY 1"
+    psql_oku -d "$vt" -c "SELECT count(*) AS form, count(DISTINCT musteri_adi) AS musteri, min(olusturma)::date, max(olusturma)::date,
+      count(*) FILTER (WHERE olusturma > now() - interval '10 days') AS son_10_gun FROM iade_formlari"
+    echo "== gelen gönderenler giden alıcıları arasında var mı (sattığımız müşteri mi)"
+    psql_oku -d "$vt" -c "SELECT count(*) AS gelen, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM kargolar g WHERE g.yon = 'giden'
+      AND g.karsi_anahtar = k.karsi_anahtar)) AS giden_alicisi FROM kargolar k WHERE yon = 'gelen'"
+    echo "== kargo kodu Canias belgelerinde geçiyor mu"
+    psql_oku -d "$vt" -c "SELECT 'iade formu no' AS nerede, count(*) FROM kargolar k JOIN iade_formlari f ON f.form = k.entegrasyon_kodu
+      UNION ALL SELECT 'iade satırı fatura no', count(*) FROM kargolar k WHERE EXISTS (SELECT 1 FROM iade_satirlari s
+        WHERE s.fatura_no = k.entegrasyon_kodu)
+      UNION ALL SELECT 'irsaliye no = form no', count(*) FROM kargolar k JOIN iade_formlari f ON f.form = k.veri->>'irsaliye_no'"
+    psql_oku -d "$vt" -c "SELECT 'iade formu no' AS alan, length(form) AS uzunluk, substring(form from '^[0-9]*[A-Za-z]*') AS onek, count(*),
+        min(form) AS ornek FROM iade_formlari GROUP BY 2, 3
+      UNION ALL SELECT 'fatura no', length(fatura_no), substring(fatura_no from '^[0-9]*[A-Za-z]*'), count(*), min(fatura_no)
+        FROM iade_satirlari WHERE fatura_no IS NOT NULL GROUP BY 2, 3 ORDER BY 1, 4 DESC LIMIT 30"
+    psql_oku -d "$vt" -c "SELECT iade_sonrasi, count(*) FROM iade_satirlari GROUP BY 1 ORDER BY 2 DESC LIMIT 15"
+    psql_oku -d "$vt" -c "SELECT sube, count(*) FROM iade_formlari GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+    psql_oku -d "$vt" -c "SELECT * FROM subeler ORDER BY 1 LIMIT 40"
+    echo "== kodlar Studio'nun gönderdiği olaylarda geçiyor mu (önek başına en çok 4 örnek kod, son 60 gün)"
+    psql_oku -d "$vt" -c "WITH o AS (SELECT DISTINCT ON (onek, s) entegrasyon_kodu AS kod, onek FROM (
+        SELECT entegrasyon_kodu, substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') AS onek,
+          row_number() OVER (PARTITION BY substring(entegrasyon_kodu from '^[0-9]*[A-Za-z]+') ORDER BY son DESC) AS s
+        FROM kargolar WHERE entegrasyon_kodu IS NOT NULL) x WHERE s <= 4)
+      SELECT o.onek, l.tur, count(*) FROM o JOIN olaylar l ON l.zaman > now() - interval '60 days'
+        AND strpos(l.veri::text, o.kod) > 0 GROUP BY 1, 2 ORDER BY 1, 3 DESC"
+    psql_oku -d "$vt" -c "SELECT tur, count(*), max(zaman) FROM olaylar WHERE zaman > now() - interval '60 days' GROUP BY 1 ORDER BY 2 DESC"
+    psql_oku -d "$vt" -c "SELECT tablo, belge_tipi, count(*), sum(belge) AS belge FROM is_sayaclari WHERE gun > now() - interval '30 days'
+      GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 25"
+  fi
   echo "== işlem kaydı"
   psql_oku -d "$vt" -c "SELECT islem, count(*), max(zaman) AS son FROM islem_kaydi WHERE islem LIKE 'kargo%' GROUP BY 1"
   N=$(psql_oku -d "$vt" -At -c "SELECT count(*) FROM kargolar")
