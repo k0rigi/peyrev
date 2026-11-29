@@ -22,6 +22,13 @@ for vt in "${VTLER[@]}"; do
   echo "== bağlantı durumu"
   psql_oku -d "$vt" -c "SELECT firma, ortam, yontem, etkin, son_cekim, son_basari, son_sayi, left(son_hata, 300) AS son_hata,
     guncelleme FROM kargo_baglantilari"
+  if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.kargo_bildirimleri') IS NOT NULL")" = t ]; then
+    echo "== bildirimle gelen kargo firmaları (City): bağlantı ve son bildirimler"
+    psql_oku -d "$vt" -c "SELECT firma, firma_adi, son_bildirim, son_test, bildirim_sayisi, guncelleme FROM kargo_baglantilari
+      WHERE firma <> 'aras'"
+    psql_oku -d "$vt" -c "SELECT firma, olay, count(*), max(alindi) FROM kargo_bildirimleri GROUP BY 1, 2 ORDER BY 1, 2"
+    psql_oku -d "$vt" -c "SELECT firma, count(*), max(son) AS son FROM kargolar GROUP BY 1"
+  fi
   echo "== sayılar"
   psql_oku -d "$vt" -c "SELECT yon, durum_turu, count(*) FROM kargolar GROUP BY 1, 2 ORDER BY 1, 3 DESC"
   psql_oku -d "$vt" -c "SELECT yon, cikis_gunu, count(*) FROM kargolar GROUP BY 1, 2 ORDER BY 2 DESC, 1 LIMIT 80"
@@ -153,4 +160,19 @@ for vt in "${VTLER[@]}"; do
   N=$(psql_oku -d "$vt" -At -c "SELECT count(*) FROM kargolar")
   TOPLAM=$((TOPLAM + N))
 done
-genel "kargo özeti: $BULUNAN veritabanı, $TOPLAM gönderi"
+# Kargo firmalarının ikize gelen istekleri (webhook) ve ikiz servisinin kargo kayıtları: bağlantı sorunlarını ayırmak için.
+echo "===== web sunucusu: kargo webhook istekleri (son 3 gün)"
+mapfile -t KAYITLAR < <(find /usr/local/lsws -path '*logs*' -name '*access*' -mtime -3 -type f 2>/dev/null)
+WEBHOOK=0
+for kayit in "${KAYITLAR[@]}"; do
+  satirlar=$(grep -h 'api/kargo/city/webhook' "$kayit" 2>/dev/null | tail -n 30 || true)
+  if [ -n "$satirlar" ]; then
+    echo "-- $kayit"
+    printf '%s\n' "$satirlar"
+    WEBHOOK=$((WEBHOOK + $(printf '%s\n' "$satirlar" | wc -l)))
+  fi
+done
+[ "${#KAYITLAR[@]}" -gt 0 ] || echo "erişim kaydı bulunamadı"
+echo "===== ikiz servisleri: kargo kayıtları (son 3 gün)"
+journalctl -u 'peyrev-ikiz*' --since '-3 days' --no-pager 2>/dev/null | grep -iE 'kargo|aras|city' | tail -n 40 || true
+genel "kargo özeti: $BULUNAN veritabanı, $TOPLAM gönderi, webhook isteği $WEBHOOK"
