@@ -2,7 +2,7 @@
 # deploy/ikiz-pdks-ozet.sh — Dijital İkiz'in PDKS verisinin özeti (Sunucu işleri → ikiz-pdks-ozet): okuma kipi,
 # eşleşmeyen numaralar, turnikeler, hiç geçişi görünmeyen personel, onaylı izinler, yan hak kuralları ve akışların son çalışması.
 # Yalnız okur: her sorgu salt okunur işlemde çalışır, uygulamalara ve servislere dokunulmaz. Kişi adı yazılmaz
-# (birim ve sayılar; eşleşmeyen sicil/kart numaraları). Çıktı şifreli rapora yazılır; günlükte yalnız sayılar görünür.
+# (birim ve sayılar; eşleşmeyen sicil/kart numaraları; bu ayın devam özetinde yalnız baş harfler). Çıktı şifreli rapora yazılır; günlükte yalnız sayılar görünür.
 
 set -Eeuo pipefail
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
@@ -88,6 +88,40 @@ for vt in "${VTLER[@]}"; do
     echo "== son yan hak kayıt işlemleri"
     psql_oku -d "$vt" -c "SELECT zaman, islem, ayrinti::text FROM islem_kaydi
       WHERE islem LIKE 'yan_hak%' OR islem = 'calisma_takvimi' ORDER BY zaman DESC LIMIT 30" || true
+    # Bu ay (dünden geriye, pazar hariç): mavi yakalının girişi ve izni olmayan günleri ile izinleri. Giriş, yan hak
+    # ekranıyla aynı turnike anlamıyla sayılır. Kişi yalnız ad baş harfleriyle yazılır.
+    echo "== bu ayın devam özeti (mavi yaka; baş harf, izinsiz gelinmeyen günler, izinler)"
+    psql_oku -d "$vt" <<'SQL' || true
+WITH ay AS (SELECT date_trunc('month', now() AT TIME ZONE 'Europe/Istanbul')::date AS bas,
+                   (now() AT TIME ZONE 'Europe/Istanbul')::date AS bugun),
+gun AS (SELECT g::date AS gun FROM ay, generate_series(ay.bas, ay.bugun - 1, interval '1 day') g
+        WHERE extract(isodow FROM g) <> 7),
+kisi AS (SELECT p.kod, p.ad FROM personel p WHERE p.aktif AND p.tur = 'mavi'
+         AND EXISTS (SELECT 1 FROM pdks_kayitlari k WHERE k.kisi = p.kod)),
+giris AS (SELECT DISTINCT pk.kisi, (pk.zaman AT TIME ZONE 'Europe/Istanbul')::date AS gun
+          FROM pdks_kayitlari pk LEFT JOIN turnikeler t ON t.kod = pk.kapi, ay
+          WHERE pk.zaman >= (ay.bas::timestamp AT TIME ZONE 'Europe/Istanbul')
+            AND CASE WHEN t.anlam IN ('yoksay', 'cikis') THEN false WHEN t.anlam = 'giris' THEN true
+                     WHEN t.anlam = 'yon' THEN coalesce(pk.meyer_yon, pk.yon) = 'giris'
+                     ELSE pk.yon = 'giris' OR pk.yon IS NULL END),
+izin AS (SELECT i.kisi, d::date AS gun, i.tur, i.saat FROM izinler i, ay,
+         generate_series(greatest(i.baslangic, ay.bas), least(i.bitis, (ay.bas + interval '1 month')::date - 1),
+                         interval '1 day') d
+         WHERE NOT i.iptal AND i.kisi IS NOT NULL AND i.bitis >= ay.bas AND extract(isodow FROM d) <> 7),
+satir AS (
+  SELECT (SELECT string_agg(upper(left(w, 1)), '') FROM regexp_split_to_table(trim(coalesce(k.ad, '?')), '\s+') w)
+           AS bas_harf,
+         (SELECT string_agg(to_char(g.gun, 'DD'), ',' ORDER BY g.gun) FROM gun g
+          WHERE NOT EXISTS (SELECT 1 FROM giris x WHERE x.kisi = k.kod AND x.gun = g.gun)
+            AND NOT EXISTS (SELECT 1 FROM izin z WHERE z.kisi = k.kod AND z.gun = g.gun)) AS izinsiz_gelinmeyen,
+         (SELECT string_agg(to_char(z.gun, 'DD') || ' ' || coalesce(z.tur, '-')
+                            || coalesce(' ' || z.saat || ' sa', '')
+                            || CASE WHEN EXISTS (SELECT 1 FROM giris x WHERE x.kisi = k.kod AND x.gun = z.gun)
+                                    THEN ' (geldi)' ELSE '' END, ', ' ORDER BY z.gun)
+          FROM izin z WHERE z.kisi = k.kod) AS izinler
+  FROM kisi k)
+SELECT * FROM satir WHERE izinsiz_gelinmeyen IS NOT NULL OR izinler IS NOT NULL ORDER BY bas_harf;
+SQL
   fi
   if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.geri_okumalar') IS NOT NULL")" = t ]; then
     echo "== geçmişi yeniden okuma istekleri"
