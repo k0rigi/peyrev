@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploy/ikiz-pdks-ozet.sh — Dijital İkiz'in PDKS verisinin özeti (Sunucu işleri → ikiz-pdks-ozet): okuma kipi,
-# eşleşmeyen numaralar, turnikeler, hiç geçişi görünmeyen personel, onaylı izinler ve akışların son çalışması.
+# eşleşmeyen numaralar, turnikeler, hiç geçişi görünmeyen personel, onaylı izinler, yan hak kuralları ve akışların son çalışması.
 # Yalnız okur: her sorgu salt okunur işlemde çalışır, uygulamalara ve servislere dokunulmaz. Kişi adı yazılmaz
 # (birim ve sayılar; eşleşmeyen sicil/kart numaraları). Çıktı şifreli rapora yazılır; günlükte yalnız sayılar görünür.
 
@@ -78,6 +78,16 @@ for vt in "${VTLER[@]}"; do
     psql_oku -d "$vt" -c "SELECT count(*) AS izin, count(*) FILTER (WHERE kisi IS NULL) AS kisisi_bulunamayan,
         count(*) FILTER (WHERE iptal) AS iptal, min(baslangic), max(bitis), max(guncelleme) AS son_gelen FROM izinler"
     psql_oku -d "$vt" -c "SELECT tur, sinif, count(*), count(saat) AS saatli FROM izinler GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 40"
+  fi
+  if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.yan_hak_kurallari') IS NOT NULL")" = t ]; then
+    echo "== yan hak kuralları (sürümler; kişi adı yazılmaz)"
+    psql_oku -d "$vt" -c "SELECT kod, gecerli_ay, aylik_butce, hesap, yakalar, parametreler::text, aciklama, guncelleme
+      FROM yan_hak_kurallari ORDER BY kod, gecerli_ay"
+    echo "== çalışma takvimi"
+    psql_oku -d "$vt" -c "SELECT ay, normal_gun FROM calisma_takvimi ORDER BY ay DESC LIMIT 14"
+    echo "== son yan hak kayıt işlemleri"
+    psql_oku -d "$vt" -c "SELECT zaman, islem, ayrinti::text FROM islem_kaydi
+      WHERE islem LIKE 'yan_hak%' OR islem = 'calisma_takvimi' ORDER BY zaman DESC LIMIT 30" || true
   fi
   if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.geri_okumalar') IS NOT NULL")" = t ]; then
     echo "== geçmişi yeniden okuma istekleri"
