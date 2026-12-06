@@ -24,6 +24,7 @@ on:
           - alan-tani
           - ikiz-okuma
           - ikiz-kargo-ozet
+          - ikiz-pdks-ozet
 
 permissions:
   contents: read
@@ -64,6 +65,7 @@ jobs:
             alan-tani) betik=deploy/alan-tani.sh; ortam='{}' ;;
             ikiz-okuma) betik=deploy/ikiz-okuma.sh; ortam='{}' ;;
             ikiz-kargo-ozet) betik=deploy/ikiz-kargo-ozet.sh; ortam='{}' ;;
+            ikiz-pdks-ozet) betik=deploy/ikiz-pdks-ozet.sh; ortam='{}' ;;
             *) echo "Bilinmeyen iş"; exit 1 ;;
           esac
           { echo "betik=$betik"; echo "ortam=$ortam"; } >> "$GITHUB_OUTPUT"
