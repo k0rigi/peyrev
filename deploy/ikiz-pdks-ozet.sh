@@ -2,7 +2,8 @@
 # deploy/ikiz-pdks-ozet.sh — Dijital İkiz'in PDKS verisinin özeti (Sunucu işleri → ikiz-pdks-ozet): okuma kipi,
 # eşleşmeyen numaralar, turnikeler, hiç geçişi görünmeyen personel, onaylı izinler, yan hak kuralları ve akışların son çalışması.
 # Yalnız okur: her sorgu salt okunur işlemde çalışır, uygulamalara ve servislere dokunulmaz. Kişi adı yazılmaz
-# (birim ve sayılar; eşleşmeyen sicil/kart numaraları; bu ayın devam özetinde yalnız baş harfler). Çıktı şifreli rapora yazılır; günlükte yalnız sayılar görünür.
+# (birim ve sayılar; eşleşmeyen sicil/kart numaraları; bu ayın devam özetinde yalnız baş harfler; kişi listesinde
+# numara, Canias kodu ve birim). Çıktı şifreli rapora yazılır; günlükte yalnız sayılar görünür.
 
 set -Eeuo pipefail
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
@@ -123,6 +124,35 @@ satir AS (
 SELECT * FROM satir WHERE izinsiz_gelinmeyen IS NOT NULL OR izinler IS NOT NULL ORDER BY bas_harf;
 SQL
   fi
+  # Canias kullanıcı kodlarının yazılışı (büyük/küçük harf, Türkçe harf) ve kişilerin numara–kod–birim listesi (ad yok):
+  # kişi dosyası yüklenmeden önce eşleşmeyi denetlemek için.
+  echo "== canias kullanıcı kodları (yazılış)"
+  psql_oku -d "$vt" <<'SQL' || true
+SELECT 'personel' AS kaynak, count(DISTINCT canias) AS kod,
+       count(DISTINCT canias) FILTER (WHERE canias <> upper(canias) OR canias ~ '[^A-Za-z0-9_.-]') AS kucuk_ya_da_ozel
+  FROM personel WHERE canias IS NOT NULL
+UNION ALL SELECT 'hareketler', count(DISTINCT kullanici),
+       count(DISTINCT kullanici) FILTER (WHERE kullanici <> upper(kullanici) OR kullanici ~ '[^A-Za-z0-9_.-]')
+  FROM hareketler WHERE kullanici IS NOT NULL
+UNION ALL SELECT 'iade_formlari', count(DISTINCT kullanici),
+       count(DISTINCT kullanici) FILTER (WHERE kullanici <> upper(kullanici) OR kullanici ~ '[^A-Za-z0-9_.-]')
+  FROM iade_formlari WHERE kullanici IS NOT NULL
+UNION ALL SELECT 'is_sayaclari', count(DISTINCT kullanici),
+       count(DISTINCT kullanici) FILTER (WHERE kullanici <> upper(kullanici) OR kullanici ~ '[^A-Za-z0-9_.-]')
+  FROM is_sayaclari
+UNION ALL SELECT 'eslesmeyen', count(*), count(*) FILTER (WHERE deger <> upper(deger) OR deger ~ '[^A-Za-z0-9_.-]')
+  FROM eslesmeyen WHERE kaynak = 'canias';
+SELECT DISTINCT kullanici AS buyuk_harfli_olmayan FROM (
+  SELECT kullanici FROM hareketler UNION SELECT kullanici FROM iade_formlari UNION SELECT kullanici FROM is_sayaclari) x
+ WHERE kullanici <> upper(kullanici) OR kullanici ~ '[^A-Za-z0-9_.-]' ORDER BY 1 LIMIT 40;
+SQL
+  echo "== kişi listesi (personel_no;canias;kart;yaka;aktif;birim — ad yazılmaz)"
+  psql_oku -d "$vt" -At -F ';' -c "SELECT coalesce(p.personel_no, ''), coalesce(p.canias, ''), coalesce(p.kart, ''), p.tur,
+      p.aktif, coalesce(a.birim, '') FROM personel p LEFT JOIN atamalar a ON a.kisi = p.kod ORDER BY 1, 2" || true
+  echo "== eşleşmeyen canias kodları"
+  psql_oku -d "$vt" -At -F ';' -c "SELECT deger, sayi, son FROM eslesmeyen WHERE kaynak = 'canias' ORDER BY son DESC" || true
+  echo "== birim kodları"
+  psql_oku -d "$vt" -At -F ';' -c "SELECT kod, tur, coalesce(ust, '') FROM birimler ORDER BY kod" || true
   if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.geri_okumalar') IS NOT NULL")" = t ]; then
     echo "== geçmişi yeniden okuma istekleri"
     psql_oku -d "$vt" -c "SELECT id, baslangic, durum, istendi, bitti, eklenen FROM geri_okumalar ORDER BY id DESC LIMIT 5"
