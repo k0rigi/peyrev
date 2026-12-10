@@ -25,6 +25,7 @@ on:
           - ikiz-okuma
           - ikiz-kargo-ozet
           - ikiz-pdks-ozet
+          - ikiz-konum-ozet
 
 permissions:
   contents: read
@@ -66,6 +67,7 @@ jobs:
             ikiz-okuma) betik=deploy/ikiz-okuma.sh; ortam='{}' ;;
             ikiz-kargo-ozet) betik=deploy/ikiz-kargo-ozet.sh; ortam='{}' ;;
             ikiz-pdks-ozet) betik=deploy/ikiz-pdks-ozet.sh; ortam='{}' ;;
+            ikiz-konum-ozet) betik=deploy/ikiz-konum-ozet.sh; ortam='{}' ;;
             *) echo "Bilinmeyen iş"; exit 1 ;;
           esac
           { echo "betik=$betik"; echo "ortam=$ortam"; } >> "$GITHUB_OUTPUT"
