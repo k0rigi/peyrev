@@ -65,6 +65,46 @@ SELECT k.depo, count(*) AS kullanici,
          AND (SELECT count(*) FROM personel p WHERE canias_kodu(p.ad) = canias_kodu(k.ad)) = 1) AS adi_tek_kisiye_uyan
   FROM k LEFT JOIN cubic_kullanicilari c ON c.depo = k.depo AND c.kullanici = k.kullanici
  GROUP BY 1 ORDER BY 1;
+\echo == karttaki Cubic hesapları: nereden geldiğine göre (0042 sonrası)
+SELECT CASE WHEN to_regclass('public.cubic_ortak_hesaplar') IS NULL THEN 'gecis-yok' ELSE 'gecis-var' END AS durum;
+SELECT kaynak, count(*) AS hesap, count(DISTINCT kisi) AS kisi FROM cubic_kullanicilari GROUP BY 1 ORDER BY 1;
+\echo == istenen kişinin (Cubic adı aynı olan kartlar) 12 Aralık işi: Cubic (karttaki hesaplarla) ve Canias
+WITH k AS (SELECT p.kod, p.ad, p.canias FROM personel p WHERE canias_kodu(p.ad) IN (SELECT DISTINCT canias_kodu(ad)
+             FROM cubic_sayaclari WHERE depo = canias_kodu(:'depo') AND kullanici = canias_kodu(:'kul') AND ad IS NOT NULL))
+SELECT k.ad, c.depo, c.kullanici, s.belge_tipi, s.satir, s.miktar FROM k
+  JOIN cubic_kullanicilari c ON c.kisi = k.kod
+  JOIN cubic_sayaclari s ON s.depo = c.depo AND s.kullanici = c.kullanici AND s.gun = DATE '2026-12-12'
+ ORDER BY 1, 2, 3, 4;
+WITH k AS (SELECT p.kod, p.ad, p.canias FROM personel p WHERE canias_kodu(p.ad) IN (SELECT DISTINCT canias_kodu(ad)
+             FROM cubic_sayaclari WHERE depo = canias_kodu(:'depo') AND kullanici = canias_kodu(:'kul') AND ad IS NOT NULL))
+SELECT k.ad, k.canias,
+       (SELECT count(*) FROM hareketler h WHERE h.kullanici = k.canias
+          AND (h.zaman AT TIME ZONE 'Europe/Istanbul')::date = DATE '2026-12-12') AS stok_hareketi_12_12,
+       (SELECT coalesce(sum(belge), 0) FROM is_sayaclari i WHERE i.kullanici = k.canias AND i.gun = DATE '2026-12-12')
+         AS canias_belge_12_12,
+       (SELECT count(*) FROM hareketler h WHERE h.kullanici = k.canias) AS stok_hareketi_toplam
+  FROM k;
+\echo == dört grup (etkin kişiler): hem Canias hem Cubic, yalnız Canias, yalnız Cubic, hiçbiri
+WITH g AS (SELECT p.kod, p.ad, p.personel_no, p.canias IS NOT NULL AS canias,
+                  (SELECT string_agg(DISTINCT b.ad, ', ') FROM atamalar a JOIN birimler b ON b.kod = a.birim
+                    WHERE a.kisi = p.kod) AS birim,
+                  EXISTS (SELECT 1 FROM cubic_kullanicilari c WHERE c.kisi = p.kod) AS cubic
+             FROM personel p WHERE p.aktif)
+SELECT CASE WHEN canias AND cubic THEN '1 hem Canias hem Cubic' WHEN canias THEN '2 yalnız Canias'
+            WHEN cubic THEN '3 yalnız Cubic' ELSE '4 hiçbiri' END AS grup, count(*) AS kisi FROM g GROUP BY 1 ORDER BY 1;
+\echo == dört grubun isim listesi (grup;ad;personel no;birim)
+\pset format unaligned
+\pset fieldsep ';'
+\pset tuples_only on
+WITH g AS (SELECT p.kod, p.ad, p.personel_no, p.canias IS NOT NULL AS canias,
+                  (SELECT string_agg(DISTINCT b.ad, ', ') FROM atamalar a JOIN birimler b ON b.kod = a.birim
+                    WHERE a.kisi = p.kod) AS birim,
+                  EXISTS (SELECT 1 FROM cubic_kullanicilari c WHERE c.kisi = p.kod) AS cubic
+             FROM personel p WHERE p.aktif)
+SELECT CASE WHEN canias AND cubic THEN '1' WHEN canias THEN '2' WHEN cubic THEN '3' ELSE '4' END,
+       ad, coalesce(personel_no, ''), coalesce(birim, '') FROM g ORDER BY 1, 2;
+\pset tuples_only off
+\pset format aligned
 \echo == iş tipleri (son 30 gün)
 SELECT belge_tipi, count(*) AS satir_sayisi, count(DISTINCT (depo, kullanici)) AS kullanici, sum(satir) AS satir,
        max(gun) AS son_gun FROM cubic_sayaclari WHERE gun >= current_date - 30 GROUP BY 1 ORDER BY 1;
