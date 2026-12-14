@@ -27,6 +27,7 @@ on:
           - ikiz-pdks-ozet
           - ikiz-konum-ozet
           - ikiz-cubic-ozet
+          - ikiz-form-isleri
 
 permissions:
   contents: read
@@ -70,6 +71,7 @@ jobs:
             ikiz-pdks-ozet) betik=deploy/ikiz-pdks-ozet.sh; ortam='{}' ;;
             ikiz-konum-ozet) betik=deploy/ikiz-konum-ozet.sh; ortam='{}' ;;
             ikiz-cubic-ozet) betik=deploy/ikiz-cubic-ozet.sh; ortam='{}' ;;
+            ikiz-form-isleri) betik=deploy/ikiz-form-isleri.sh; ortam='{}' ;;
             *) echo "Bilinmeyen iş"; exit 1 ;;
           esac
           { echo "betik=$betik"; echo "ortam=$ortam"; } >> "$GITHUB_OUTPUT"
