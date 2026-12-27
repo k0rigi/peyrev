@@ -22,6 +22,15 @@ for vt in "${VTLER[@]}"; do
   [ "$VAR" = t ] || continue
   BULUNAN=$((BULUNAN + 1))
   echo "===== $vt"
+  echo "== iş kaynaklarının son çalışması (kaynaklar): son gönderim, son soru, kalınan yer"
+  psql_oku -d "$vt" -c "SELECT sistem, son_olay, son_soru, left(son_anahtar, 60) AS son_anahtar FROM kaynaklar
+    WHERE sistem ~ '(cubic|canias|prim|puantaj)' ORDER BY sistem"
+  if [ "$(psql_oku -d "$vt" -At -c "SELECT to_regclass('public.prim_gunleri') IS NOT NULL")" = t ]; then
+    echo "== prim kayıtları: kaynak × ay × biçim"
+    psql_oku -d "$vt" -c "SELECT kaynak, date_trunc('month', gun)::date AS ay, bicim, count(*) AS kayit,
+      count(DISTINCT kullanici) AS kullanici, max(gun) AS son_gun, max(gelis) AS son_gelis FROM prim_gunleri
+      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+  fi
   psql_oku -d "$vt" -v depo="$DEPO" -v kul="$KULLANICI" <<'SQL'
 \echo == istenen hesabın kayıtları (son 30 gün, gün × iş tipi)
 SELECT gun, belge_tipi, satir, miktar, belge, urun_cesidi, ad, zaman, guncelleme FROM cubic_sayaclari
