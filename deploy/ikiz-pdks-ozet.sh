@@ -46,6 +46,16 @@ for vt in "${VTLER[@]}"; do
   psql_oku -d "$vt" -c "SELECT (zaman AT TIME ZONE 'Europe/Istanbul')::date AS gun, count(*) AS gecis,
       count(DISTINCT kisi) AS kisi, count(*) FILTER (WHERE yon IS NULL) AS yonsuz FROM pdks_kayitlari
     WHERE zaman >= now() - interval '14 days' GROUP BY 1 ORDER BY 1 DESC"
+  echo "== geçiş geçmişi: ay ay ve birime göre (mavi yaka): kişi, giriş günü, o gün çıkışı da olan gün"
+  psql_oku -d "$vt" -c "WITH g AS (SELECT pk.kisi, (pk.zaman AT TIME ZONE 'Europe/Istanbul')::date AS gun,
+        bool_or(coalesce(t.anlam = 'giris', false) OR coalesce(pk.meyer_yon, pk.yon) = 'giris') AS giris,
+        bool_or(coalesce(t.anlam = 'cikis', false) OR coalesce(pk.meyer_yon, pk.yon) = 'cikis') AS cikis
+      FROM pdks_kayitlari pk LEFT JOIN turnikeler t ON t.kod = pk.kapi WHERE t.anlam IS DISTINCT FROM 'yoksay'
+      GROUP BY 1, 2)
+    SELECT to_char(g.gun, 'YYYY-MM') AS ay, coalesce(b.ad, '(birimsiz)') AS birim, count(DISTINCT g.kisi) AS kisi,
+      count(*) FILTER (WHERE giris) AS giris_gunu, count(*) FILTER (WHERE giris AND cikis) AS cikisli_gun
+    FROM g JOIN personel p ON p.kod = g.kisi AND p.tur = 'mavi' LEFT JOIN atamalar a ON a.kisi = p.kod
+    LEFT JOIN birimler b ON b.kod = a.birim GROUP BY 1, 2 ORDER BY 1 DESC, 3 DESC LIMIT 200" || true
   echo "== eşleşmeyen PDKS numaraları: sayı ve turnikeye göre"
   psql_oku -d "$vt" -c "SELECT count(*) AS numara, coalesce(sum(sayi), 0) AS gorulme, min(ilk) AS ilk, max(son) AS son
     FROM eslesmeyen WHERE kaynak = 'pdks'"
