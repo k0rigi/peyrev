@@ -30,6 +30,7 @@ on:
           - ikiz-form-isleri
           - ikiz-stok-ozet
           - ikiz-prim-karsilastir
+          - ikiz-ay-kapsam
 
 permissions:
   contents: read
@@ -76,6 +77,7 @@ jobs:
             ikiz-form-isleri) betik=deploy/ikiz-form-isleri.sh; ortam='{}' ;;
             ikiz-stok-ozet) betik=deploy/ikiz-stok-ozet.sh; ortam='{}' ;;
             ikiz-prim-karsilastir) betik=deploy/ikiz-prim-karsilastir.sh; ortam='{}' ;;
+            ikiz-ay-kapsam) betik=deploy/ikiz-ay-kapsam.sh; ortam='{}' ;;
             *) echo "Bilinmeyen iş"; exit 1 ;;
           esac
           { echo "betik=$betik"; echo "ortam=$ortam"; } >> "$GITHUB_OUTPUT"
